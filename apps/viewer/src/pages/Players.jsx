@@ -95,6 +95,9 @@ function PeriodTable({ history }) {
         {career?.partial?.length > 0 && (
           <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">Career shows only figures recorded for every period; earlier seasons do not include balls, innings or boundaries, so those career totals and rates are not shown.</p>
         )}
+        {history.overallIncludesPreviousYear && history.previousYear && (
+          <p className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">“{history.overallPrevious?.label}” already includes {history.previousYear.label}; the career counts that season once.</p>
+        )}
         {career?.notes?.map((n) => <p key={n} className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">{n}</p>)}
       </Card>
     </>

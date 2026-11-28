@@ -38,7 +38,9 @@ const playerSchema = new mongoose.Schema({
   // the current season, which is always calculated from this season's scored matches.
   history: {
     previousYear: { type: performanceSchema, default: null }, // the immediately preceding season
-    overallPrevious: { type: performanceSchema, default: null }, // every season before that
+    // every season before that — or, when meta.includesPreviousYear, all seasons up to and including
+    // the previous one (MPL allSeasonsData, stored exactly as supplied; never re-added to previousYear)
+    overallPrevious: { type: performanceSchema, default: null },
     raw: String, // the source text, for the audit trail
     flags: [{ _id: false, code: String, message: String }],
     source: { type: String, enum: ['auction', 'manual', 'historical'] },

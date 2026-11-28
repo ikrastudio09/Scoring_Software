@@ -13,21 +13,67 @@ named like "players" / "teams"). Column names are matched case- and punctuation-
 |---|---|---|
 | `playerID` | yes | positive whole number, unique **within this category of this season**. It is not a person across seasons. |
 | `playerName` | yes | display only — never used to match people |
-| `playerStatus` | | `sold` / `unsold` (default: sold if on a team). Unsold players are not imported. |
+| `auctionStatus` (else `playerStatus` / `status`) | | `sold` / `unsold` (default: sold if on a team). Unsold players are not imported. If `auctionStatus` and `status` disagree, `auctionStatus` is used (`PLAYER_STATUS_CONFLICT`). |
 | `soldPoints`, `playerPool` | | numbers ≥ 0 |
 | `playerType`, `playingStyle` | | `playingStyle`: list or `;`/`,`-separated of `Right Arm Batting`, `Right Arm Balling`, `Left Arm Batting`, `Left Arm Balling` (also "Bowling") |
 | `playerPhoto` | | `{url}` object or a URL column; must be http(s) |
-| `teamID`, `teamName` | | single-sheet exports: the player's team |
+| `teamID`, `teamName` (also `soldToTeamID`, `soldToTeamName`) | | the player's team; must agree with the team file (`PLAYER_MULTIPLE_TEAMS` otherwise) |
+| `tShirtNumber` (`jerseyNumber`) | | shirt number, whole number 0–9999 (public) |
 | `Age` | | whole number 5–100; stored for **administrators only**, never public. Anything else is a warning and is not stored. |
 | `previousTeam`, `previousTeamPoints` (`Previous Points`) | | `NULL` / `N/A` mean none |
-| `playerPhone` (`Mobile No.`) | | **never stored**; only counted in the preview |
-| `previousPerformance` (`Previous Statistics`) | | text, see below |
-| `previousYearPerformance`, `overallPreviousPerformance` | | structured alternative, see below; takes precedence over the text |
+| `playerPhone` (`Mobile No.`), `dateOfBirth`, `anniversary`, `bloodGroup`, `playerAddress`, `fatherName`, `motherName`, `profession(Other)`, `tShirtSize`, `pantSize`, `tShirtName`, `paymentMethod`, `paymentScreenshot`, `transactionId`, `practice` | | **never read or stored**; only counted per kind in the preview (`PRIVATE_DATA_DROPPED`) |
+| `playerCategory`, `_id`, `createdAt`, `updatedAt`, `auctionUpdatedAt`, `__v` | | ignored |
+| `previousPerformance` + `allSeasonsData` | | MPL auction-app format, see below |
+| `previousPerformance` (`Previous Statistics`) as text | | text, see below |
+| `previousYearPerformance`, `overallPreviousPerformance` | | structured alternative, see below |
+
+A missing / `null` / empty value in a re-import never blanks a stored value (photo, playing
+style, shirt number, pool, age, previous team, history).
 
 ### Teams
 
 `teamID`, `teamName` and either `teamPlayers: [{playerID, playerName, soldPoints, playerPool}]`
 (one document per team) or one row per member (`teamID, teamName, playerID`).
+
+### Previous performance — which format is used
+
+1. structured (`previousYearPerformance` / `overallPreviousPerformance`), else
+2. the MPL auction-app format (`previousPerformance` as a list + `allSeasonsData`), else
+3. the text form.
+
+The first one that has data is used; formats are never merged. Another format with different
+figures is reported (`HISTORY_FORMAT_CONFLICT`; identical: `HISTORY_FORMAT_DUPLICATE`).
+
+### Previous performance — MPL auction-app format (`MPL_2026.players.json`)
+
+```json
+"previousPerformance": [ { "year": 2025, "matches": 6, "runs": 120, "wickets": 3, "fielding": 2, "mom": 1,
+                           "battingAvg": 0, "strikeRate": 0, "economy": 0 } ],
+"allSeasonsData":        { "seasons": 4, "matches": 25, "runs": 410, "wickets": 12, "catches": 9, "mom": 3 }
+```
+
+| Source | Stored as | Notes |
+|---|---|---|
+| `previousPerformance` row for the season before this one (tournament start year − 1) | **Previous year** (`seasons: 1`, label `"2025"`) | `fielding` → catches, `mom` → player-of-the-match awards |
+| `allSeasonsData` | **All seasons to last season** (`overallPrevious` with `meta.includesPreviousYear: true`) | stored **exactly as supplied** — nothing subtracted, nothing added |
+
+`allSeasonsData` is a cumulative total that **already includes** the previous season (verified on
+the 2026 export: for every one-season player it equals the 2025 row). The two are never added
+together: a profile shows them as separate rows, and the career total counts the previous season
+once, inside the cumulative total. (In the text form below, `ASD − previous year` is still derived
+and stored as "before last season", as before.)
+
+Validation (warnings — the import is not blocked):
+* `HISTORY_RATE_PLACEHOLDER` — `battingAvg` / `strikeRate` / `economy` of 0 are unfilled
+  placeholders in the export and are not stored (rates are calculated from totals when possible).
+* `HISTORY_INCONSISTENT` — cumulative lower than the previous season for some field, a one-season
+  cumulative that differs from the season row, or 0 seasons with non-zero figures. Both blocks are
+  kept as supplied; check the source and correct in **Admin → Players → Previous performance**.
+* `HISTORY_DUPLICATE_SEASON` — the same year twice (identical rows: used once; different: that
+  season is not imported). `HISTORY_YEAR_INVALID` — a year that is not a number, before 1990, or
+  later than the previous season. `HISTORY_OLDER_SEASONS` — older rows are not stored separately.
+* `HISTORY_FIELD_INVALID` — a negative or non-numeric value is not stored. A `0` is a real value.
+* An empty list and no `allSeasonsData` = no previous record; cumulative only = no previous-year record.
 
 ### Previous performance — text form
 

@@ -58,7 +58,7 @@ function HistoryEditor({ player, onClose, onSaved }) {
         {h.raw && <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">Source: <code>{h.raw}</code></p>}
         {h.flags?.map((f, i) => <p key={i} className="text-xs text-amber-800">⚠ {f.message}</p>)}
         <BlockEditor title="Previous year (last season only)" value={prev} onChange={setPrev} />
-        <BlockEditor title="Overall previous (all seasons before last season)" value={before} onChange={setBefore} />
+        <BlockEditor title={h.overallPrevious?.meta?.includesPreviousYear ? 'All seasons up to and including last season (cumulative, as supplied)' : 'Overall previous (all seasons before last season)'} value={before} onChange={setBefore} />
         <p className="text-xs text-slate-500">Leave a field blank when it is not known — it is then not shown, never treated as 0. A saved correction is kept by later auction re-imports.</p>
         <Field label="Reason (kept in the audit log)"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. checked against the 2024 scorebook" /></Field>
         <ErrorBox error={err} />
@@ -89,6 +89,7 @@ function HistoryTab({ scoped, search }) {
               <td className="py-2 text-xs">{performanceText(p.history?.previousYear) || '—'}</td>
               <td className="py-2 text-xs">
                 {performanceText(p.history?.overallPrevious) || '—'}
+                {p.history?.overallPrevious?.meta?.includesPreviousYear && <p className="text-slate-400">cumulative, includes last season</p>}
                 {p.history?.flags?.length > 0 && <p className="font-semibold text-amber-700" title={p.history.flags.map((f) => f.message).join('\n')}>⚠ {p.history.flags.length} note{p.history.flags.length > 1 ? 's' : ''}</p>}
                 {p.history?.source === 'manual' && <p className="text-violet-700">corrected by {p.history.updatedBy}</p>}
               </td>

@@ -18,7 +18,7 @@ export function invalidateHistory() { cache.clear(); }
 /**
  * PURE. Which periods make up a career, without counting any season twice.
  * current / scored / imported: [{ season, perf }]; previousYear: { season, perf };
- * overall: { toSeason, perf }. Returns { parts, totals, partial, notes }.
+ * overall: { toSeason, perf, includesPreviousYear? }. Returns { parts, totals, partial, notes }.
  */
 export function resolveCareer({ current = null, scored = [], imported = [], previousYear = null, overall = null }) {
   const notes = [];
@@ -31,6 +31,14 @@ export function resolveCareer({ current = null, scored = [], imported = [], prev
     else bySeason.set(previousYear.season, { ...previousYear, source: 'auction' });
   }
   let parts = [...bySeason.values()];
+  // A cumulative total that already contains the previous season (MPL allSeasonsData): the
+  // auction's previous-season block is INSIDE it, so it is never added on top. It comes back only
+  // if season records replace the total without covering that season.
+  let insideTotal = null;
+  if (overall?.perf && overall.includesPreviousYear) {
+    insideTotal = parts.find((p) => p.source === 'auction' && p.season <= overall.toSeason) || null;
+    if (insideTotal) parts = parts.filter((p) => p !== insideTotal);
+  }
   if (overall?.perf) {
     const covered = parts.filter((p) => p.season <= overall.toSeason);
     const seasonsInTotal = overall.perf.seasons;
@@ -38,6 +46,7 @@ export function resolveCareer({ current = null, scored = [], imported = [], prev
       parts.push({ ...overall, source: 'auction-total' });
     } else if (Number.isInteger(seasonsInTotal) && covered.length >= seasonsInTotal) {
       notes.push(`Seasons up to ${overall.toSeason} are counted from season records, not the auction total.`);
+      if (insideTotal && !covered.some((p) => p.season === insideTotal.season)) parts.push(insideTotal);
     } else {
       parts = parts.filter((p) => p.season > overall.toSeason);
       parts.push({ ...overall, source: 'auction-total' });

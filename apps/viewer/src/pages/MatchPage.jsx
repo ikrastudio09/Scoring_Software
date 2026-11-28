@@ -6,6 +6,7 @@ import { api, live } from '../lib/runtime.js';
 import LivePanel from '../components/LivePanel.jsx';
 import CommentaryFeed from '../components/Commentary.jsx';
 import MatchMvp from '../components/MatchMvp.jsx';
+import PlayerOfMatch from '../components/PlayerOfMatch.jsx';
 import Scorecard, { OversTable } from '../components/Scorecard.jsx';
 import { Card, ErrorState, PlayerLink, Spinner, StatusBadge, Tabs, TeamLogo } from '../components/ui.jsx';
 import { fmtDateTime, STAGE_LABEL } from '../lib/format.js';
@@ -67,6 +68,7 @@ export default function MatchPage() {
       <div className="mt-4">
         {tab === 'live' && (view ? (
           <LivePanel live={view} envelope={lastEnvelope}>
+            {view.state === 'COMPLETED' && <PlayerOfMatch matchId={id} version={mvpVersion.current} awarded={m.result?.playerOfMatch} />}
             {view.state === 'COMPLETED' && <MatchMvp matchId={id} version={mvpVersion.current} />}
             {view.current && <CommentaryFeed matchId={id} />}
           </LivePanel>

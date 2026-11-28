@@ -13,5 +13,8 @@ export const performanceSchema = new mongoose.Schema({
     season: Number, // the season it covers (previous year)
     fromSeason: Number,
     toSeason: Number,
+    // true when the aggregate is a cumulative total that ALREADY contains the previous season
+    // (MPL's allSeasonsData): it is then never added to the previous-year block again.
+    includesPreviousYear: Boolean,
   },
 }, { _id: false });

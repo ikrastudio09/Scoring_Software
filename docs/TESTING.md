@@ -17,7 +17,15 @@ node load/engine-bench.js      # engine micro-benchmark
 Integration tests create and drop throwaway databases (`cricket_test_*`) on the local mongod
 (`MONGODB_TEST_URI` overrides the server). E2E uses `cricket_e2e`; the load test `cricket_load`.
 
-## Suites (157 server tests + 13 E2E, all passing)
+The auction-import tests use an **anonymised** fixture with the exact structure of the auction
+app's export (`server/test/fixtures/mplExport.js`). To also check the real export files locally
+(never commit them — they contain personal data; the test prints nothing personal):
+
+```bash
+MPL_PLAYERS_FILE=/path/MPL_2026.players.json MPL_TEAMS_FILE=/path/MPL_2026.teams.json npm test
+```
+
+## Suites (313 server tests + 13 E2E, all passing)
 
 | Suite | File | What it proves |
 |---|---|---|
@@ -29,6 +37,10 @@ Integration tests create and drop throwaway databases (`cricket_test_*`) on the 
 | Commentary (7) | `server/test/engine/commentary.test.js` | text for dot, 1–3, 4, 6, wide, no-ball, bye, leg bye; every dismissal with bowler/fielder names; cricket ball numbering for extras; score line, chase equation, end-of-over summary with CRR/projection; fifty milestone, free hit, shot wording, end of innings; deterministic; scorer edits replace the sentence only |
 | Impact / MVP (4) | `server/test/engine/impact.test.js` | the published formula exactly; tempo/economy relative to the match; weights configurable; auction value is not an input; context (top-order wickets, winning chase) from the engine state |
 | Auction import (22) | `server/test/unit/auctionImport.test.js` | real auction export → playerID→teamID mapping; flat spreadsheet rows; single-sheet exports; rejects duplicate playerID/teamID, missing playerID/teamID, sold without team, team referencing an unknown player, duplicate player in a team, player in two teams, invalid status, invalid/non-numeric value, unsold player in a team, missing names, duplicate team names; phone/age never in the snapshot; mismatch warnings |
+| MPL export import (29 + 1 local-only) | `server/test/unit/mplImport.test.js` | the auction app's export structure (Extended JSON, nested `teamPlayers`, `soldToTeamID`, `auctionStatus`) validates as-is; playing style / type / photo / pool / shirt-number mapping; **no private registration field reaches the snapshot**; `previousPerformance` → previous year (`fielding`→catches, `mom`→MOM), `allSeasonsData` → cumulative stored as supplied; zero-rate placeholders, inconsistencies, duplicate seasons, invalid years, negatives, format precedence; career with a cumulative total counts the previous season once |
+| MPL import through the API (9) | `server/test/integration/mplImport.test.js` | preview → confirm, nothing private in DB or responses, public profile rows + career, **re-confirm is a no-op, two simultaneous confirms → no duplicates**, nulls never blank stored values, changed file refused (hash), **failed insert or update rolled back completely** |
+| POTM (12) | `server/test/unit/potm.test.js` | result-card Player of the Match = winning team's top impact (even when a loser tops the MVP list), deterministic tie-break, photo fallback, unavailable for tie / no result / abandoned / walkover / in progress / no contributor / missing player |
+| POTM + stats lifecycle (5) | `server/test/integration/potm-lifecycle.test.js` | real match: POTM from the winner, MVP list unchanged, suggestion agrees; **confirm, second confirm (409), reopen, re-confirm, concurrent and repeated rebuilds → one row per player, career counted once**; a reopen racing a rebuild leaves no rows; imported history untouched |
 | Live operations (8) | `server/test/integration/live-ops.test.js` | **second match cannot start while one is live** (and not before the previous result is confirmed); reopened old match cannot come back into play; **two simultaneous starts → exactly one wins**; `GET /api/live` for a viewer joining mid-over + every following ball; commentary paging, edit (auth, 404, broadcast, survives cache drop, never changes the score); match MVP top 5 = POTM suggestion, tournament MVP, value-for-money, team/player profiles, configurable weights; import preview → hash-checked commit, nothing private stored or served, idempotent re-import, invalid import refused with nothing written, linking existing teams/players, player who has played cannot move |
 | Tournament (1) | `server/test/integration/tournament.test.js` | 81-fixture dataset imported; **all 78 league matches played ball-by-ball (8- and 10-over) — 10 432 commands, 4.1 ms/command incl. journaled DB write**; points table and NRR equal an independent recomputation; stats totals equal a replay of the event log; full rebuild reproduces identical leaderboards |
 | E2E (13) | `tests/e2e/*.spec.js` | real Chrome: login, toss + XIs, start innings, scoring by click and keyboard, wide/no-ball/free hit, wicket modal → new batter, over end → bowler picker with disabled previous bowler, undo, **refresh recovers exact state**, **network loss: command held, retried with same id, recorded exactly once**, LED live updates and LED network-drop recovery, viewer per-over policy on a mobile viewport, all public pages render without errors or horizontal overflow, admin routes require login, **Android bundle served cross-origin loads data, receives realtime pushes and recovers after going offline** |

@@ -580,6 +580,63 @@ Loader, landing, header/footer, admin login, LED idle and Android icon/splash ch
 
 ---
 
+## Import, history mapping, statistics integrity and POTM upgrade ✅ (2026-11-27)
+
+**Inspected first** (structure only; the real files contain personal data and were never copied
+into the repo): `MPL_2026.players.json` = 160 players, `MPL_2026.teams.json` = 16 teams × 10.
+Findings that drove the design: `previousPerformance` is a list (123 players: one 2025 row; 37
+empty); `allSeasonsData` (124 players) is a cumulative total that **includes 2025** (for all 11
+one-season players it equals the 2025 row, field for field); `fielding` = catches; every
+`battingAvg`/`strikeRate`/`economy` is 0 (placeholders); one player's cumulative runs are lower
+than their 2025 runs; 4 shirt numbers have four digits; the export carries phone, date of birth,
+address, parents, blood group, payment details etc.
+
+**Import** (`server/src/services/auctionImport.js`, `routes/misc.js`)
+- The MPL format is read natively: `previousPerformance[year = tournament year − 1]` → previous
+  year; `allSeasonsData` → `overallPrevious` **as supplied** with `meta.includesPreviousYear: true`
+  and `toSeason = season − 1`. No arithmetic on either. Text (ASD) and structured formats unchanged.
+- Precedence structured > MPL > text; never merged; `HISTORY_FORMAT_CONFLICT` / `_DUPLICATE`.
+- Validation warnings: `HISTORY_RATE_PLACEHOLDER`, `HISTORY_INCONSISTENT`, `HISTORY_DUPLICATE_SEASON`,
+  `HISTORY_YEAR_INVALID`, `HISTORY_OLDER_SEASONS`, `HISTORY_FIELD_INVALID`; zeros are real values.
+- Aliases: `auctionStatus` (preferred, `PLAYER_STATUS_CONFLICT`), `soldToTeamID` / `soldToTeamName`,
+  `tShirtNumber` → `jerseyNumber` (0–9999; admin validation widened from 999 to match).
+- Privacy: 15 registration fields are never read; the preview lists the kinds dropped with counts.
+- Re-imports never blank a stored value with a missing/null one (photo, styles, shirt, pool, …).
+- Rollback-safe commit (standalone MongoDB, no transactions → compensation): created documents are
+  deleted and updated ones restored if any write fails. Commits are serialised and the plan is
+  recomputed inside the lock, so a double-click / concurrent confirm cannot duplicate records.
+
+**Player model**: nothing removed or renamed. Added only the optional
+`meta.includesPreviousYear: Boolean` to the shared performance sub-schema (and to its zod schema).
+
+**Career rule** (`services/history.js resolveCareer`): with a cumulative total the auction's
+previous-season block is inside it and is not added; it is re-added only if season records replace
+the total without covering that season. Profile label: "All seasons to Season N" + a note.
+
+**Statistics lifecycle audit** (`services/stats.js`): confirm → rows rebuilt from the event log
+(delete + insert per match, unique (match, player) index); second confirm refused (409); reopen →
+rows removed; re-confirm → rebuilt once. **Bug fixed:** rebuilds of one match were not serialised —
+a confirm and a reopen could interleave and leave rows for an unconfirmed match. Now one rebuild
+per match at a time, reading the confirmed state inside the lock. `rebuildAllStats` no longer wipes
+every row first (it raced a live confirmation); it deletes only rows of unconfirmed/missing matches.
+Imported history is never written by scoring (tested).
+
+**Player of the Match on the result card**: `GET /matches/:id/mvp` keeps its `players` list exactly
+and adds `potm` = the winning team's highest match impact (same score and ordering as the MVP
+list → deterministic tie-break); unavailable with a reason for in progress / tie / no result /
+abandoned / walkover / no contributor / missing player. Viewer: `components/PlayerOfMatch.jsx`
+above the unchanged Match MVP list (photo, initials fallback on missing/broken photo). The scorer's
+confirmation is pre-filled with the same player (falls back to MVP #1 when there is no winner);
+if the scorer confirms someone else, the card also shows "Awarded at confirmation: …".
+
+**Tests**: 313 server tests (+56) and 13 E2E pass; the real export validates with 0 errors
+(local-only test, `MPL_PLAYERS_FILE` / `MPL_TEAMS_FILE`). Fixed a flaky E2E teardown (static server
+answered a late request after its bundle was deleted).
+
+**Open questions for the owner**: whether scorers' confirmed POTM should be locked to the
+auto-calculated player (currently a pre-filled suggestion they can change); whether the 4 four-digit
+shirt numbers are real.
+
 ## Phase checklist
 
 - [x] Phase 1 — Audit and architecture

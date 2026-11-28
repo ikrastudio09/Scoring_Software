@@ -42,7 +42,7 @@ async function buildMeta(match) {
   const playerIds = [...(match.playingXI?.teamA || []), ...(match.playingXI?.teamB || [])];
   const [teams, players, cat] = await Promise.all([
     Team.find({ _id: { $in: teamIds } }, 'name shortName color logoUrl').lean(),
-    Player.find({ _id: { $in: playerIds } }, 'name').lean(),
+    Player.find({ _id: { $in: playerIds } }, 'name photoUrl').lean(),
     categoryOf(match),
   ]);
   const { points } = await categoryConfig(cat);
@@ -52,7 +52,7 @@ async function buildMeta(match) {
     matchId: String(match._id),
     category: { id: String(cat._id), key: cat.key, name: cat.name },
     teams: Object.fromEntries(teams.map((t) => [String(t._id), { name: t.name, shortName: t.shortName, color: t.color, logoUrl: t.logoUrl }])),
-    players: Object.fromEntries(players.map((p) => [String(p._id), { name: p.name }])),
+    players: Object.fromEntries(players.map((p) => [String(p._id), { name: p.name, photoUrl: p.photoUrl || null }])),
     bonus: counted ? normalizeBonus(points?.bonus) : null,
   };
 }

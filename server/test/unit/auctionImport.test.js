@@ -120,7 +120,7 @@ describe('auction snapshot v2: PDF-style sheet columns', () => {
     expect(kishan.history.overallPrevious).toMatchObject({ seasons: 9, matches: 53, runs: 339 });
     expect(ajay).toMatchObject({ age: null, previousSeason: null, history: { previousYear: null, overallPrevious: null } });
     expect(codes({ errors: r.warnings })).toEqual(expect.arrayContaining(['AGE_INVALID', 'HISTORY_MOM_UNRELIABLE']));
-    expect(r.info.find((i) => i.code === 'PRIVATE_DATA_DROPPED').message).toMatch(/2 players/);
+    expect(r.info.find((i) => i.code === 'PRIVATE_DATA_DROPPED').message).toMatch(/phone numbers \(2\)/);
     expect(JSON.stringify(r.data)).not.toMatch(/9000000000/);
   });
 

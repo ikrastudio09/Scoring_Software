@@ -13,8 +13,8 @@
 
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
-import { PERFORMANCE_FIELDS, SUPPLIED_RATES, derivePreviousPerformance, parsePreviousStatistics, totalsOf } from '@cricket/shared';
-import { Match, Player, PlayerMatchStat, Team } from '../models/index.js';
+import { PERFORMANCE_FIELDS, PERFORMANCE_KEYS, SUPPLIED_RATES, derivePreviousPerformance, parsePreviousStatistics, totalsOf } from '@cricket/shared';
+import { Match, Player, PlayerIdentity, PlayerMatchStat, Team, TeamIdentity } from '../models/index.js';
 import { assignNewPlayerIdentities, assignNewTeamIdentity } from './identities.js';
 
 export const PLAYING_STYLES = ['Right Arm Batting', 'Right Arm Balling', 'Left Arm Batting', 'Left Arm Balling'];
@@ -29,6 +29,29 @@ function field(obj, ...names) {
   for (const [k, v] of Object.entries(obj)) if (want.includes(norm(k))) return v;
   return undefined;
 }
+/** Like field(), but the NAMES are tried in order (the first non-blank one wins). */
+function firstOf(obj, ...names) {
+  for (const n of names) {
+    const v = field(obj, n);
+    if (!blank(v)) return v;
+  }
+  return undefined;
+}
+
+// Registration fields that are private or irrelevant to scoring: never read, stored or returned.
+// Counted only so the preview can say what was dropped.
+const PRIVATE_FIELDS = [
+  ['phone numbers', ['playerPhone', 'phone', 'mobile', 'mobileNo', 'mobileNumber']],
+  ['dates of birth', ['dateOfBirth', 'dob']],
+  ['anniversaries', ['anniversary']],
+  ['blood groups', ['bloodGroup']],
+  ['addresses', ['playerAddress', 'address']],
+  ['parent names', ['fatherName', 'motherName']],
+  ['professions', ['profession', 'professionOther']],
+  ['kit sizes / names', ['tShirtSize', 'pantSize', 'tShirtName']],
+  ['payment details', ['paymentMethod', 'paymentScreenshot', 'transactionId']],
+  ['practice preferences', ['practice']],
+];
 
 const blank = (v) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
 
@@ -53,13 +76,14 @@ const PERF_ALIASES = {
 const RATE_ALIASES = { battingAvg: ['avg', 'average', 'battingaverage'], strikeRate: ['sr'], economy: ['econ'], bowlingAvg: ['bowlingaverage'] };
 
 /** A structured aggregate (e.g. previousYearPerformance: {matches, runs, …}) → { block, problems }. */
-export function readPerformanceBlock(obj) {
+export function readPerformanceBlock(obj, extraAliases = {}) {
   const problems = [];
   if (obj === null || obj === undefined || obj === '') return { block: null, problems };
   if (typeof obj !== 'object' || Array.isArray(obj)) return { block: null, problems: ['is not an object'] };
   const block = {};
   const used = new Set();
   const take = (key, aliases = []) => {
+    aliases = [...aliases, ...(extraAliases[key] || [])];
     for (const [k, v] of Object.entries(obj)) {
       if ([key, ...aliases].map(norm).includes(norm(k))) { used.add(k); return v; }
     }
@@ -91,24 +115,150 @@ export function readPerformanceBlock(obj) {
   return { block: Object.keys(totalsOf(block)).length || block.supplied ? block : null, problems };
 }
 
-/** The player's historical aggregates from structured blocks or the "Previous Statistics" text. */
-function readHistory(raw) {
-  const structuredPrev = field(raw, 'previousYearPerformance');
-  const structuredAll = field(raw, 'overallPreviousPerformance');
-  if (structuredPrev !== undefined || structuredAll !== undefined) {
-    const a = readPerformanceBlock(structuredPrev);
-    const b = readPerformanceBlock(structuredAll);
-    const flags = [
-      ...a.problems.map((m) => ({ code: 'HISTORY_FIELD_INVALID', message: `previousYearPerformance: ${m}` })),
-      ...b.problems.map((m) => ({ code: 'HISTORY_FIELD_INVALID', message: `overallPreviousPerformance: ${m}` })),
-    ];
-    return { previousYear: a.block, overallPrevious: b.block, raw: null, flags };
+// ── previous performance: three accepted formats, in order of precedence ──
+//   1. structured   previousYearPerformance {…} / overallPreviousPerformance {…}
+//   2. MPL export   previousPerformance [{ year, matches, runs, wickets, fielding, mom, … }]
+//                   allSeasonsData { seasons, matches, runs, wickets, catches, mom }
+//   3. text         previousPerformance / previousStatistics "ASD:- S-10, M-63 … | 2024:- M-10 …"
+// The first format that has data is used. A lower-precedence format that disagrees with it is
+// reported (HISTORY_FORMAT_CONFLICT) and ignored — formats are never merged.
+//
+// MPL's allSeasonsData is a cumulative total that ALREADY INCLUDES the previous season (checked
+// against the 2026 export: for every one-season player it equals the 2025 row). It is stored
+// exactly as supplied with meta.includesPreviousYear, and nothing is subtracted from or added to
+// it; the career total (services/history.js) then counts the previous season once, inside it.
+
+const MIN_YEAR = 1990;
+const flag = (code, message) => ({ code, message });
+
+/** Supplied rates of 0 in the MPL export are unfilled placeholders, not real averages. */
+function dropZeroRates(block, flags, label) {
+  if (!block?.supplied) return block;
+  const zero = Object.keys(block.supplied).filter((k) => block.supplied[k] === 0);
+  if (!zero.length) return block;
+  for (const k of zero) delete block.supplied[k];
+  if (!Object.keys(block.supplied).length) delete block.supplied;
+  flags.push(flag('HISTORY_RATE_PLACEHOLDER', `${label}: ${zero.join(', ')} of 0 ignored (placeholder; rates are calculated from totals when possible).`));
+  return block;
+}
+
+/** MPL previousPerformance array → the previous season's block (one entry, the season before this). */
+function readSeasonEntries(list, previousYear, flags) {
+  const byYear = new Map();
+  list.forEach((entry, i) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) { flags.push(flag('HISTORY_FIELD_INVALID', `previousPerformance[${i}] is not an object; ignored.`)); return; }
+    const { year: yearRaw, ...rest } = Object.fromEntries(Object.entries(entry).map(([k, v]) => [norm(k) === 'year' || norm(k) === 'season' ? 'year' : k, v]));
+    const year = toNumber(yearRaw);
+    const maxYear = (previousYear ?? new Date().getFullYear()) + 1;
+    if (!Number.isInteger(year) || year < MIN_YEAR || year > maxYear) {
+      flags.push(flag('HISTORY_YEAR_INVALID', `previousPerformance[${i}] has year "${yearRaw ?? ''}", which is not a valid season year; ignored.`));
+      return;
+    }
+    const { block, problems } = readPerformanceBlock(rest, { catches: ['fielding'] });
+    for (const m of problems) flags.push(flag('HISTORY_FIELD_INVALID', `previousPerformance ${year}: ${m}`));
+    if (!block) return;
+    dropZeroRates(block, flags, `previousPerformance ${year}`);
+    if (byYear.has(year)) {
+      const same = JSON.stringify(totalsOf(byYear.get(year))) === JSON.stringify(totalsOf(block));
+      flags.push(flag('HISTORY_DUPLICATE_SEASON', same
+        ? `previousPerformance lists ${year} twice with the same figures; used once.`
+        : `previousPerformance lists ${year} twice with different figures; that season was not imported.`));
+      if (!same) byYear.set(year, null);
+      return;
+    }
+    byYear.set(year, block);
+  });
+  const years = [...byYear.keys()].sort((a, b) => b - a);
+  if (!years.length) return null;
+  // The season before this one; without a known tournament year, the latest season listed.
+  const pick = previousYear !== undefined && byYear.has(previousYear) ? previousYear : years[0];
+  const older = years.filter((y) => y < pick);
+  if (older.length) flags.push(flag('HISTORY_OLDER_SEASONS', `Season rows for ${older.join(', ')} are not stored separately; earlier seasons come from allSeasonsData.`));
+  const newer = years.filter((y) => y > pick);
+  if (newer.length) flags.push(flag('HISTORY_YEAR_INVALID', `Season rows for ${newer.join(', ')} are later than the previous season (${pick}); ignored.`));
+  const block = byYear.get(pick);
+  if (!block) return null;
+  return { ...block, seasons: 1, meta: { label: String(pick) } };
+}
+
+/** Warnings for a previous-year block and a cumulative total that cannot both be right. */
+function checkCumulative(prev, all, flags) {
+  if (!all) return;
+  const t = totalsOf(all);
+  if (t.seasons === 0 && Object.entries(t).some(([k, v]) => k !== 'seasons' && v > 0)) {
+    flags.push(flag('HISTORY_INCONSISTENT', 'allSeasonsData has 0 seasons but non-zero figures.'));
   }
-  const txt = field(raw, 'previousPerformance', 'previousStatistics', 'previousStats');
-  if (txt === undefined) return null;
-  if (typeof txt === 'object') return { previousYear: null, overallPrevious: null, raw: null, flags: [{ code: 'HISTORY_UNREADABLE', message: 'previousPerformance is not text' }] };
+  if (!prev) return;
+  const p = totalsOf(prev);
+  const below = PERFORMANCE_KEYS.filter((k) => k !== 'seasons' && p[k] !== undefined && t[k] !== undefined && t[k] < p[k]);
+  if (below.length) {
+    flags.push(flag('HISTORY_INCONSISTENT', `allSeasonsData is lower than the ${prev.meta?.label || 'previous'} season for ${below.map((k) => `${k} (${t[k]} < ${p[k]})`).join(', ')}. Both are kept as supplied; please check the source.`));
+  } else if (t.seasons === 1) {
+    const differs = PERFORMANCE_KEYS.filter((k) => k !== 'seasons' && p[k] !== undefined && t[k] !== undefined && t[k] !== p[k]);
+    if (differs.length) flags.push(flag('HISTORY_INCONSISTENT', `allSeasonsData covers 1 season but differs from the ${prev.meta?.label || 'previous'} season for ${differs.join(', ')}.`));
+  }
+  if (t.seasons === 0 && prev) flags.push(flag('HISTORY_INCONSISTENT', `allSeasonsData has 0 seasons although ${prev.meta?.label || 'a previous season'} is listed.`));
+}
+
+function readStructured(raw) {
+  const sp = field(raw, 'previousYearPerformance');
+  const sa = field(raw, 'overallPreviousPerformance');
+  if (sp === undefined && sa === undefined) return null;
+  const a = readPerformanceBlock(sp);
+  const b = readPerformanceBlock(sa);
+  const flags = [
+    ...a.problems.map((m) => flag('HISTORY_FIELD_INVALID', `previousYearPerformance: ${m}`)),
+    ...b.problems.map((m) => flag('HISTORY_FIELD_INVALID', `overallPreviousPerformance: ${m}`)),
+  ];
+  return { format: 'structured', previousYear: a.block, overallPrevious: b.block, raw: null, flags };
+}
+
+function readMpl(raw, previousYear) {
+  const list = field(raw, 'previousPerformance');
+  const all = field(raw, 'allSeasonsData');
+  const hasList = Array.isArray(list);
+  if (!hasList && (all === undefined || all === null)) return null;
+  const flags = [];
+  const prev = hasList ? readSeasonEntries(list, previousYear, flags) : null;
+  const cum = readPerformanceBlock(all);
+  for (const m of cum.problems) flags.push(flag('HISTORY_FIELD_INVALID', `allSeasonsData: ${m}`));
+  const overall = cum.block ? dropZeroRates(cum.block, flags, 'allSeasonsData') : null;
+  if (overall) overall.meta = { label: `All seasons to ${prev?.meta?.label || 'last season'}`, includesPreviousYear: true };
+  checkCumulative(prev, overall, flags);
+  if (prev && !overall) flags.push(flag('HISTORY_NO_TOTAL', `Only ${prev.meta.label} is given; earlier seasons are unknown.`));
+  return { format: 'mpl', previousYear: prev, overallPrevious: overall, raw: null, flags };
+}
+
+function readText(raw) {
+  let txt = field(raw, 'previousPerformance');
+  // An array is the MPL season list (readMpl); the text may then still be under another name.
+  if (txt === undefined || Array.isArray(txt)) txt = field(raw, 'previousStatistics', 'previousStats');
+  if (txt === undefined || txt === null) return null;
+  if (typeof txt === 'object') return { format: 'text', previousYear: null, overallPrevious: null, raw: null, flags: [flag('HISTORY_UNREADABLE', 'previousPerformance is not text or a list of seasons')] };
   const out = derivePreviousPerformance(parsePreviousStatistics(txt));
-  return { ...out, raw: text(txt) || null };
+  return { format: 'text', ...out, raw: text(txt) || null };
+}
+
+const FORMAT_NAMES = { structured: 'previousYearPerformance/overallPreviousPerformance', mpl: 'previousPerformance list/allSeasonsData', text: 'Previous Statistics text' };
+const hasData = (h) => Boolean(h && (h.previousYear || h.overallPrevious));
+
+/**
+ * The player's historical aggregates. previousYear = the season immediately before this one;
+ * overallPrevious = the all-seasons aggregate (see the format notes above). Never merges formats.
+ */
+export function readHistory(raw, { previousYear } = {}) {
+  const found = [readStructured(raw), readMpl(raw, previousYear), readText(raw)].filter(Boolean);
+  if (!found.length) return null;
+  const used = found.find(hasData) || found[0];
+  const flags = [...used.flags];
+  for (const other of found) {
+    if (other === used || !hasData(other)) continue;
+    const samePrev = JSON.stringify(totalsOf(other.previousYear)) === JSON.stringify(totalsOf(used.previousYear));
+    flags.push(flag(samePrev ? 'HISTORY_FORMAT_DUPLICATE' : 'HISTORY_FORMAT_CONFLICT',
+      `${FORMAT_NAMES[other.format]} is also present${samePrev ? '' : ' with different figures'}; ${FORMAT_NAMES[used.format]} was used.`));
+  }
+  const { format, ...out } = used;
+  return { ...out, format, flags };
 }
 
 function photoUrlOf(raw) {
@@ -137,7 +287,11 @@ function stylesOf(raw) {
  * ({teamID, teamName, playerID, ...} — one row per team member). Players may also carry
  * teamID/teamName columns directly.
  */
-export function validateAuctionImport(input) {
+/**
+ * options.previousYear: calendar year of the season before this one (picks the previous-season row
+ * from an MPL previousPerformance list). Without it, the latest year listed is used.
+ */
+export function validateAuctionImport(input, { previousYear } = {}) {
   const errors = [];
   const warnings = [];
   const info = [];
@@ -149,22 +303,25 @@ export function validateAuctionImport(input) {
   // ── players ──
   const players = new Map(); // playerID → player
   const historyFlags = [];
-  let phones = 0;
+  const dropped = new Map(); // private field kind → players that had it
   rawPlayers.forEach((raw, i) => {
     if (!raw || typeof raw !== 'object') return;
     const row = `Players row ${i + 1}`;
     const idRaw = field(raw, 'playerID', 'playerId');
     const id = toNumber(idRaw);
     const name = text(field(raw, 'playerName', 'name'));
-    if (!blank(field(raw, 'playerPhone', 'phone', 'mobile', 'mobileNo', 'mobileNumber'))) phones += 1;
+    for (const [kind, keys] of PRIVATE_FIELDS) if (!blank(field(raw, ...keys))) dropped.set(kind, (dropped.get(kind) || 0) + 1);
     if (id === undefined) return err('PLAYER_ID_MISSING', row, `${name || 'A player'} has no playerID.`);
     if (!isId(id)) return err('PLAYER_ID_INVALID', row, `playerID "${idRaw}" is not a positive whole number.`);
     const ref = `Player ${id}`;
     if (players.has(id)) return err('PLAYER_ID_DUPLICATE', ref, `playerID ${id} appears more than once (${players.get(id).name} / ${name}).`);
     if (!name) err('PLAYER_NAME_MISSING', ref, 'Player name is missing.');
 
-    const statusRaw = text(field(raw, 'playerStatus', 'status')).toLowerCase();
+    // The auction app writes auctionStatus; registration status is older and only a fallback.
+    const statusRaw = text(firstOf(raw, 'auctionStatus', 'playerStatus', 'status')).toLowerCase();
+    const regStatus = text(firstOf(raw, 'playerStatus', 'status')).toLowerCase();
     if (statusRaw && !['sold', 'unsold'].includes(statusRaw)) err('PLAYER_STATUS_INVALID', ref, `Status "${statusRaw}" is not sold or unsold.`);
+    else if (regStatus && ['sold', 'unsold'].includes(regStatus) && regStatus !== statusRaw) warn('PLAYER_STATUS_CONFLICT', ref, `auctionStatus is "${statusRaw}" but status is "${regStatus}"; auctionStatus is used.`);
 
     const soldPoints = toNumber(field(raw, 'soldPoints', 'auctionValue', 'soldPrice'));
     if (soldPoints !== undefined && !(soldPoints >= 0)) err('AUCTION_VALUE_INVALID', ref, `soldPoints "${field(raw, 'soldPoints', 'auctionValue', 'soldPrice')}" is not a valid amount.`);
@@ -187,10 +344,14 @@ export function validateAuctionImport(input) {
     const prevPointsRaw = optionalText(field(raw, 'previousTeamPoints', 'previousPoints'));
     const prevPoints = toNumber(prevPointsRaw);
     if (prevPointsRaw && !(prevPoints >= 0)) warn('PREVIOUS_POINTS_INVALID', ref, `previousTeamPoints "${prevPointsRaw}" is not a number and was not imported.`);
-    const history = readHistory(raw);
+    const jerseyRaw = firstOf(raw, 'jerseyNumber', 'tShirtNumber');
+    const jersey = toNumber(jerseyRaw);
+    if (jersey !== undefined && !(Number.isInteger(jersey) && jersey >= 0 && jersey <= 9999)) warn('JERSEY_NUMBER_INVALID', ref, `Shirt number "${jerseyRaw}" is not a whole number 0–9999 and was not imported.`);
+    const history = readHistory(raw, { previousYear });
     for (const f of history?.flags || []) historyFlags.push({ ...f, ref });
 
-    const teamIdRaw = field(raw, 'teamID', 'teamId');
+    // Team columns on the player row (single-sheet exports; the auction app's soldToTeamID).
+    const teamIdRaw = firstOf(raw, 'teamID', 'teamId', 'soldToTeamID');
     const teamID = toNumber(teamIdRaw);
     if (teamID !== undefined && !isId(teamID)) err('TEAM_ID_INVALID', ref, `teamID "${teamIdRaw}" is not a positive whole number.`);
 
@@ -204,12 +365,16 @@ export function validateAuctionImport(input) {
       playerPool: Number.isFinite(playerPool) && playerPool >= 0 ? playerPool : null,
       statusGiven: ['sold', 'unsold'].includes(statusRaw) ? statusRaw : null,
       age,
+      jerseyNumber: Number.isInteger(jersey) && jersey >= 0 && jersey <= 9999 ? jersey : null,
       previousSeason: prevTeam || prevPoints > 0 ? { team: prevTeam || null, points: prevPoints >= 0 ? prevPoints : null } : null,
       history,
-      teamHint: isId(teamID) ? { teamID, teamName: text(field(raw, 'teamName')) } : null,
+      teamHint: isId(teamID) ? { teamID, teamName: text(firstOf(raw, 'teamName', 'soldToTeamName')) } : null,
     });
   });
-  if (phones) info.push({ code: 'PRIVATE_DATA_DROPPED', message: `playerPhone was present for ${phones} player${phones === 1 ? '' : 's'} and was NOT imported (private data).` });
+  if (dropped.size) {
+    const list = [...dropped].map(([kind, n]) => `${kind} (${n})`).join(', ');
+    info.push({ code: 'PRIVATE_DATA_DROPPED', message: `Private registration data was present and was NOT imported: ${list}.` });
+  }
   const withAge = [...players.values()].filter((p) => p.age !== null).length;
   if (withAge) info.push({ code: 'AGE_PRIVATE', message: `Age imported for ${withAge} player${withAge === 1 ? '' : 's'}: visible to administrators only, never shown publicly.` });
   // History problems: one summary warning per kind (per-player details are in the preview).
@@ -398,14 +563,18 @@ export function shortNameFor(name, taken) {
   return s;
 }
 
-/** Comparable form of the snapshot fields an import may change (history: totals only). */
+/** Comparable form of the snapshot fields an import may change (history: totals + format). */
 function snapshotKey(p) {
   const h = p.history || {};
   return JSON.stringify([
     p.age ?? null, p.previousSeason?.team ?? null, p.previousSeason?.points ?? null,
-    totalsOf(h.previousYear), totalsOf(h.overallPrevious),
+    totalsOf(h.previousYear), totalsOf(h.overallPrevious), Boolean(h.overallPrevious?.meta?.includesPreviousYear),
   ]);
 }
+
+/** The import never blanks a value the database has: a missing/null field in the file keeps it. */
+const keeps = (incoming, existing) => (incoming === null || incoming === undefined || incoming === '' ? existing : incoming);
+const keepList = (incoming, existing) => (incoming?.length ? incoming : existing || []);
 
 /**
  * Compare validated data with the database. Adds blocking errors for conflicts.
@@ -421,7 +590,7 @@ export async function planAuctionImport(data, category, { links = {} } = {}) {
   const scope = { category: category._id };
   const [dbTeams, dbPlayers] = await Promise.all([
     Team.find(scope, 'name shortName teamID').lean(),
-    Player.find(scope, 'name team playerID playerType playingStyle photoUrl auction age previousSeason history').lean(),
+    Player.find(scope, 'name team playerID playerType playingStyle photoUrl jerseyNumber auction age previousSeason history').lean(),
   ]);
   const teamByTid = new Map(dbTeams.filter((t) => t.teamID).map((t) => [t.teamID, t]));
   const teamByName = new Map(dbTeams.map((t) => [norm(t.name), t]));
@@ -476,10 +645,16 @@ export async function planAuctionImport(data, category, { links = {} } = {}) {
       continue;
     }
     if (action === 'update') {
-      const same = existing.name === p.name && String(existing.team) === teamId && existing.playerType === p.playerType
-        && (existing.photoUrl || '') === p.photoUrl && JSON.stringify(existing.playingStyle || []) === JSON.stringify(p.playingStyle)
-        && existing.auction?.soldPoints === p.soldPoints && (existing.auction?.playerPool ?? null) === p.playerPool
-        && snapshotKey(existing) === snapshotKey(p);
+      const manual = existing.history?.source === 'manual';
+      const same = existing.name === p.name && String(existing.team) === teamId && existing.playerType === keeps(p.playerType, existing.playerType)
+        && (existing.photoUrl || '') === keeps(p.photoUrl, existing.photoUrl || '')
+        && JSON.stringify(existing.playingStyle || []) === JSON.stringify(keepList(p.playingStyle, existing.playingStyle))
+        && (existing.jerseyNumber ?? null) === keeps(p.jerseyNumber, existing.jerseyNumber ?? null)
+        && existing.auction?.soldPoints === p.soldPoints && (existing.auction?.playerPool ?? null) === keeps(p.playerPool, existing.auction?.playerPool ?? null)
+        && snapshotKey(existing) === snapshotKey({
+          age: keeps(p.age, existing.age ?? null), previousSeason: p.previousSeason || existing.previousSeason,
+          history: p.history && !manual ? p.history : existing.history,
+        });
       if (same) action = 'unchanged';
     }
     // History an admin corrected by hand is never overwritten by a re-import.
@@ -508,9 +683,12 @@ function snapshotFields(p, category, now) {
   };
   if (p.history && !p.keepHistory) {
     const withMeta = (block, meta) => (block ? { ...block, meta: { ...(block.meta || {}), ...meta } } : null);
+    const all = p.history.overallPrevious;
     fields.history = {
       previousYear: withMeta(p.history.previousYear, { season: category.season - 1 }),
-      overallPrevious: withMeta(p.history.overallPrevious, { toSeason: category.season - 2 }),
+      // A cumulative total (MPL allSeasonsData) runs up to the previous season; the older
+      // "overall previous" (ASD − previous year) stops the season before that.
+      overallPrevious: withMeta(all, { toSeason: category.season - (all?.meta?.includesPreviousYear ? 1 : 2) }),
       raw: p.history.raw || undefined,
       flags: p.history.flags || [],
       source: 'auction',
@@ -520,47 +698,93 @@ function snapshotFields(p, category, now) {
   return fields;
 }
 
+/** Drop undefined keys so a $set never touches a field the file did not supply. */
+const defined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+const UPDATED_PLAYER_FIELDS = 'category name team playerID playerType playingStyle photoUrl jerseyNumber auction age previousSeason history';
+
+/**
+ * Write the plan. MongoDB here is a standalone server (no transactions), so the import is made
+ * rollback-safe by compensation: every document it creates is recorded and every document it
+ * updates is snapshotted first; if any write fails, the created documents are deleted and the
+ * updated ones restored, and the error is re-thrown. Callers serialise commits (routes/misc.js).
+ */
 export async function applyAuctionImport(plan, category) {
   const scope = { category: category._id };
-  const taken = new Set((await Team.find(scope, 'shortName').lean()).map((t) => t.shortName));
-  const teamIds = new Map();
-  let color = (await Team.countDocuments(scope)) % TEAM_COLORS.length;
-  for (const t of plan.teams) {
-    if (t.action === 'create') {
-      const fields = { category: category._id, name: t.name, teamID: t.teamID, shortName: shortNameFor(t.name, taken), color: TEAM_COLORS[color++ % TEAM_COLORS.length] };
-      await assignNewTeamIdentity(fields);
-      const doc = await Team.create(fields);
-      teamIds.set(t.teamID, doc._id);
-    } else {
-      if (t.action !== 'unchanged') await Team.updateOne({ _id: t.id }, { $set: { name: t.name, teamID: t.teamID } });
-      teamIds.set(t.teamID, new mongoose.Types.ObjectId(t.id));
+  const undo = { teams: [], teamIdentities: [], players: [], playerIdentities: [], teamUpdates: [], playerUpdates: [] };
+  try {
+    const taken = new Set((await Team.find(scope, 'shortName').lean()).map((t) => t.shortName));
+    const teamIds = new Map();
+    let color = (await Team.countDocuments(scope)) % TEAM_COLORS.length;
+    for (const t of plan.teams) {
+      if (t.action === 'create') {
+        const fields = { _id: new mongoose.Types.ObjectId(), category: category._id, name: t.name, teamID: t.teamID, shortName: shortNameFor(t.name, taken), color: TEAM_COLORS[color++ % TEAM_COLORS.length] };
+        await assignNewTeamIdentity(fields);
+        undo.teamIdentities.push(fields.identity);
+        undo.teams.push(fields._id);
+        await Team.create(fields);
+        teamIds.set(t.teamID, fields._id);
+      } else {
+        if (t.action !== 'unchanged') {
+          const before = await Team.findById(t.id, 'name teamID').lean();
+          if (before) undo.teamUpdates.push(before);
+          await Team.updateOne({ _id: t.id }, { $set: { name: t.name, teamID: t.teamID } });
+        }
+        teamIds.set(t.teamID, new mongoose.Types.ObjectId(t.id));
+      }
     }
-  }
-  const now = new Date();
-  const ops = [];
-  const inserts = [];
-  for (const p of plan.players) {
-    if (p.action === 'unchanged') continue;
-    const fields = {
-      category: category._id,
-      name: p.name,
-      team: teamIds.get(p.teamID),
-      playerID: p.playerID,
-      playerType: p.playerType || undefined,
-      playingStyle: p.playingStyle,
-      photoUrl: p.photoUrl || undefined,
-      auction: { soldPoints: p.soldPoints, playerPool: p.playerPool ?? undefined, status: p.status, importedAt: now },
-      ...snapshotFields(p, category, now),
-    };
-    if (p.id) {
-      ops.push({ updateOne: { filter: { _id: p.id }, update: { $set: fields } } });
-    } else {
-      inserts.push({ ...fields, role: roleOf(p.playerType), battingStyle: battingStyleOf(p.playingStyle), bowlingStyle: bowlingStyleOf(p.playingStyle) });
+    const now = new Date();
+    const ops = [];
+    const inserts = [];
+    const updatedIds = plan.players.filter((p) => p.action !== 'unchanged' && p.id).map((p) => p.id);
+    const stored = new Map((updatedIds.length ? await Player.find({ _id: { $in: updatedIds } }, UPDATED_PLAYER_FIELDS).lean() : []).map((d) => [String(d._id), d]));
+    for (const p of plan.players) {
+      if (p.action === 'unchanged') continue;
+      const before = p.id ? stored.get(p.id) : null;
+      const fields = defined({
+        category: category._id,
+        name: p.name,
+        team: teamIds.get(p.teamID),
+        playerID: p.playerID,
+        playerType: p.playerType || undefined,
+        playingStyle: p.playingStyle?.length ? p.playingStyle : undefined,
+        photoUrl: p.photoUrl || undefined,
+        jerseyNumber: p.jerseyNumber ?? undefined,
+        // A playerPool missing from the file keeps the stored one.
+        auction: defined({ soldPoints: p.soldPoints, playerPool: p.playerPool ?? before?.auction?.playerPool ?? undefined, status: p.status, importedAt: now }),
+        ...snapshotFields(p, category, now),
+      });
+      if (p.id) {
+        if (before) undo.playerUpdates.push(before);
+        ops.push({ updateOne: { filter: { _id: p.id }, update: { $set: fields } } });
+      } else {
+        inserts.push({ _id: new mongoose.Types.ObjectId(), ...fields, playingStyle: p.playingStyle || [], role: roleOf(p.playerType), battingStyle: battingStyleOf(p.playingStyle), bowlingStyle: bowlingStyleOf(p.playingStyle) });
+      }
     }
+    // Every new season record starts as a new person; an admin links identities afterwards.
+    await assignNewPlayerIdentities(inserts);
+    for (const document of inserts) {
+      undo.playerIdentities.push(document.identity);
+      undo.players.push(document._id);
+      ops.push({ insertOne: { document } });
+    }
+    if (ops.length) await Player.bulkWrite(ops, { ordered: true });
+    return { teams: plan.counts.teams, players: plan.counts.players };
+  } catch (e) {
+    try { await rollbackImport(undo); } catch (re) { e.rollbackError = re.message; }
+    throw e;
   }
-  // Every new season record starts as a new person; an admin links identities afterwards.
-  await assignNewPlayerIdentities(inserts);
-  for (const document of inserts) ops.push({ insertOne: { document } });
-  if (ops.length) await Player.bulkWrite(ops, { ordered: true });
-  return { teams: plan.counts.teams, players: plan.counts.players };
+}
+
+/** Undo a partially applied import (see applyAuctionImport). */
+async function rollbackImport(undo) {
+  if (undo.players.length) await Player.deleteMany({ _id: { $in: undo.players } });
+  if (undo.playerIdentities.length) await PlayerIdentity.deleteMany({ _id: { $in: undo.playerIdentities.filter(Boolean) } });
+  for (const before of undo.playerUpdates) {
+    const { _id, ...doc } = before;
+    const unset = Object.fromEntries(UPDATED_PLAYER_FIELDS.split(' ').filter((k) => doc[k] === undefined).map((k) => [k, '']));
+    await Player.collection.updateOne({ _id }, { $set: doc, ...(Object.keys(unset).length ? { $unset: unset } : {}) });
+  }
+  for (const before of undo.teamUpdates) await Team.collection.updateOne({ _id: before._id }, { $set: { name: before.name, teamID: before.teamID } });
+  if (undo.teams.length) await Team.deleteMany({ _id: { $in: undo.teams } });
+  if (undo.teamIdentities.length) await TeamIdentity.deleteMany({ _id: { $in: undo.teamIdentities.filter(Boolean) } });
 }

@@ -23,12 +23,15 @@ test.beforeAll(() => {
   server = http.createServer((req, res) => {
     let file = path.join(outDir, decodeURIComponent(req.url.split('?')[0]));
     if (!file.startsWith(outDir) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(outDir, 'index.html');
+    // A late request (e.g. after the bundle was removed in afterAll) must not crash the worker.
+    if (!fs.existsSync(file)) { res.writeHead(404).end(); return; }
     res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream' });
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
   }).listen(PORT);
 });
 
 test.afterAll(() => {
+  server?.closeAllConnections?.();
   server?.close();
   fs.rmSync(outDir, { recursive: true, force: true });
 });

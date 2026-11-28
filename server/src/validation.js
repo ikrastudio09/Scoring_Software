@@ -102,7 +102,7 @@ export const playerSchema = z.strictObject({
   role: z.enum(['batter', 'bowler', 'allrounder', 'wicketkeeper']).optional(),
   battingStyle: z.enum(['right', 'left']).optional(),
   bowlingStyle: text(60).optional(),
-  jerseyNumber: z.number().int().min(0).max(999).nullable().optional(),
+  jerseyNumber: z.number().int().min(0).max(9999).nullable().optional(),
   photoUrl: url.optional(),
   active: z.boolean().optional(),
   playerID: z.number().int().positive().nullable().optional(),
@@ -217,6 +217,7 @@ export const performanceInput = z.strictObject({
   meta: z.strictObject({
     label: text(40).optional(), season: z.number().int().min(1).max(200).optional(),
     fromSeason: z.number().int().min(1).max(200).optional(), toSeason: z.number().int().min(1).max(200).optional(),
+    includesPreviousYear: z.boolean().optional(),
   }).optional(),
 }).nullable();
 export const historyUpdateSchema = z.strictObject({

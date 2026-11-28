@@ -47,7 +47,7 @@ older clients keep working. Teams, players and matches carry `category` (the cat
 | GET | `/matches/:id/scorecard` | 🔓 | full scorecard, FOW, partnerships, over-by-over |
 | GET | `/matches/:id/commentary?limit=30&before=<seq>` | 🔓 | ball-by-ball commentary, newest first |
 | PUT | `/matches/:id/commentary/:seq` | scorer | `{text}` replaces one ball's sentence; `""` restores the generated text |
-| GET | `/matches/:id/mvp` | 🔓 | top 5 by impact with reasons (`final: false` while live) |
+| GET | `/matches/:id/mvp` | 🔓 | top 5 by impact with reasons (`final: false` while live), unchanged; plus `potm` for the result card: `{available: true, playerId, name, team, teamInfo, impact, batting, bowling, fielding, photoUrl, mvpRank}` = the **winning team's** highest match impact (ties: same order as the MVP list), or `{available: false, reason, message}` with `reason` `in_progress` / `tie` / `no_result` / `abandoned` / `walkover` / `no_contributor` / `player_missing` |
 | GET | `/matches/:id/scorer` | scorer | ScorerView |
 | GET | `/matches/:id/events` | scorer | audit log of every scoring command |
 | GET | `/matches/:id/player-of-match-suggestion` | scorer | |

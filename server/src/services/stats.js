@@ -15,6 +15,7 @@ import { personSeasons, resolveCareer, seasonTable } from './history.js';
 import { publishTournament } from '../realtime/hub.js';
 import { logger } from '../utils/logger.js';
 import { metrics } from '../utils/metrics.js';
+import { KeyedMutex } from '../utils/async.js';
 
 const cache = new Map(); // categoryId → built statistics
 
@@ -23,8 +24,18 @@ export function invalidateStats(categoryId) {
   if (categoryId) cache.delete(String(categoryId)); else cache.clear();
 }
 
-/** Rebuild the per-player rows of one match. */
-export async function rebuildMatchStats(matchId) {
+// One rebuild per match at a time. Without it a confirm and a reopen of the same match could
+// interleave (confirm reads "confirmed" → reopen deletes → confirm inserts) and leave rows for an
+// unconfirmed match. The confirmed state is read inside the lock, so the last rebuild always
+// reflects the latest result. The unique (match, player) index makes a duplicate row impossible.
+const rebuildLock = new KeyedMutex();
+
+/** Rebuild the per-player rows of one match: idempotent, always replaces that match's rows. */
+export function rebuildMatchStats(matchId) {
+  return rebuildLock.run(String(matchId), () => rebuildMatchStatsNow(matchId));
+}
+
+async function rebuildMatchStatsNow(matchId) {
   const rt = await getRuntime(matchId);
   await PlayerMatchStat.deleteMany({ match: rt.match._id });
   const m = rt.match;
@@ -78,7 +89,10 @@ export function onResultsChanged(matchId) {
 
 export async function rebuildAllStats() {
   const matches = await Match.find({ 'result.confirmed': true }, '_id').lean();
-  await PlayerMatchStat.deleteMany({});
+  // Rows of matches that are no longer confirmed (or no longer exist); every confirmed match's rows
+  // are replaced by its own rebuild below (never a global wipe that races a live confirmation).
+  const [all, unconfirmed] = await Promise.all([Match.distinct('_id'), Match.distinct('_id', { 'result.confirmed': { $ne: true } })]);
+  await PlayerMatchStat.deleteMany({ $or: [{ match: { $in: unconfirmed } }, { match: { $nin: all } }] });
   let rows = 0;
   for (const m of matches) rows += await rebuildMatchStats(m._id);
   invalidateStats();
@@ -356,18 +370,24 @@ export function playerHistory(player, career, season, ballsPerOver = 6, earlier 
   const h = player.history || {};
   const current = seasonPerformance(career);
   const prevSeason = h.previousYear?.meta?.season ?? season - 1;
+  const cumulative = Boolean(h.overallPrevious?.meta?.includesPreviousYear);
   const resolved = resolveCareer({
     current: current ? { season, perf: current } : null,
     scored: earlier.scored,
     imported: earlier.imported,
     previousYear: h.previousYear ? { season: prevSeason, perf: h.previousYear } : null,
-    overall: h.overallPrevious ? { toSeason: h.overallPrevious.meta?.toSeason ?? prevSeason - 1, perf: h.overallPrevious } : null,
+    overall: h.overallPrevious ? {
+      toSeason: h.overallPrevious.meta?.toSeason ?? (cumulative ? prevSeason : prevSeason - 1),
+      includesPreviousYear: cumulative, perf: h.overallPrevious,
+    } : null,
   });
   const { totals, partial } = resolved;
   return {
     currentSeason: block(current, `Season ${season}`),
     previousYear: block(h.previousYear, `Season ${prevSeason}${h.previousYear?.meta?.label ? ` (${h.previousYear.meta.label})` : ''}`),
-    overallPrevious: block(h.overallPrevious, `Before Season ${prevSeason}`),
+    // A cumulative total (MPL allSeasonsData) is labelled so it is not read as "before last season".
+    overallPrevious: block(h.overallPrevious, cumulative ? `All seasons to Season ${prevSeason}` : `Before Season ${prevSeason}`),
+    overallIncludesPreviousYear: cumulative,
     career: totals ? {
       label: 'Career', totals, rates: performanceRates(totals, ballsPerOver), partial, parts: resolved.parts.length, sources: resolved.parts, notes: resolved.notes,
     } : null,
@@ -408,6 +428,33 @@ export async function getPlayerCareer(player) {
   };
 }
 
+const contributed = (r) => Boolean(r.batting || r.bowling || r.fielding?.catches || r.fielding?.runOuts || r.fielding?.stumpings);
+
+/**
+ * PLAYER OF THE MATCH for the result card — an additional display; the MVP ranking above is not
+ * changed by it. Rule: the player of the WINNING team with the highest match impact (the same
+ * score and the same order as the match MVP list, so ties are broken exactly as there: higher
+ * impact, then player id). Only players who batted, bowled or took a fielding dismissal count.
+ * Unavailable (with a reason) while the match is in progress, for a tie, no result, abandoned or
+ * awarded match, when no winning-team player contributed, or when the player record is missing.
+ * `ranked` = every player of the match in MVP order.
+ */
+export function matchPotm(rt, ranked, entry) {
+  const unavailable = (reason, message) => ({ available: false, reason, message });
+  if (rt.state?.status !== 'COMPLETED') return unavailable('in_progress', 'Decided when the match is completed');
+  const r = rt.state.result;
+  if (!r || r.type !== 'win' || !r.winner) {
+    const messages = { tie: 'Match tied — no Player of the Match', no_result: 'No result — no Player of the Match', abandoned: 'Match abandoned — no Player of the Match', walkover: 'Walkover — no Player of the Match' };
+    return unavailable(r?.type || 'no_result', messages[r?.type] || 'No winner — no Player of the Match');
+  }
+  const index = ranked.findIndex((x) => x.teamId === r.winner && contributed(x));
+  if (index < 0) return unavailable('no_contributor', 'No player of the winning team has a recorded contribution');
+  const best = ranked[index];
+  const info = rt.meta.players[best.playerId];
+  if (!info?.name) return unavailable('player_missing', 'The player record is no longer available');
+  return { available: true, ...entry(best, index + 1), photoUrl: info.photoUrl || null, mvpRank: index + 1 };
+}
+
 /** Match MVP ranking from the authoritative state (live during the match, final once completed). */
 export async function getMatchMvp(matchId, limit = 5) {
   const rt = await getRuntime(matchId);
@@ -418,25 +465,27 @@ export async function getMatchMvp(matchId, limit = 5) {
   const hit = rt.views[key];
   if (hit && hit.version === rt.lastSeq && hit.weights === weightsKey) return hit.value;
   const ctx = impactContext(rt.state, rt.setup);
-  const ranked = extractPlayerStats(rt.state, rt.setup)
+  const all = extractPlayerStats(rt.state, rt.setup)
     .map((r) => ({ ...r, impact: scoreImpact({ ...r, context: ctx[r.playerId] }, weights) }))
-    .sort((a, b) => b.impact.total - a.impact.total || a.playerId.localeCompare(b.playerId))
-    .slice(0, limit);
+    .sort((a, b) => b.impact.total - a.impact.total || a.playerId.localeCompare(b.playerId));
+  const ranked = all.slice(0, limit);
   const bpo = rt.setup.rules.ballsPerOver;
+  const entry = (r, rank) => ({
+    rank,
+    playerId: r.playerId,
+    name: rt.meta.players[r.playerId]?.name,
+    team: r.teamId,
+    teamInfo: rt.meta.teams[r.teamId],
+    impact: r.impact,
+    batting: r.batting && { runs: r.batting.runs, balls: r.batting.balls, fours: r.batting.fours, sixes: r.batting.sixes, out: r.batting.out },
+    bowling: r.bowling && { wickets: r.bowling.wickets, runs: r.bowling.runs, overs: formatOvers(r.bowling.legalBalls, bpo) },
+    fielding: r.fielding,
+  });
   const value = {
     matchId: rt.id,
     final: rt.state.status === 'COMPLETED',
-    players: ranked.map((r, i) => ({
-      rank: i + 1,
-      playerId: r.playerId,
-      name: rt.meta.players[r.playerId]?.name,
-      team: r.teamId,
-      teamInfo: rt.meta.teams[r.teamId],
-      impact: r.impact,
-      batting: r.batting && { runs: r.batting.runs, balls: r.batting.balls, fours: r.batting.fours, sixes: r.batting.sixes, out: r.batting.out },
-      bowling: r.bowling && { wickets: r.bowling.wickets, runs: r.bowling.runs, overs: formatOvers(r.bowling.legalBalls, bpo) },
-      fielding: r.fielding,
-    })),
+    players: ranked.map((r, i) => entry(r, i + 1)),
+    potm: matchPotm(rt, all, entry),
   };
   rt.views[key] = { version: rt.lastSeq, weights: weightsKey, value };
   return value;

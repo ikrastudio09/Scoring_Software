@@ -305,11 +305,16 @@ export async function reopenMatch(id, { reason }, user) {
   return getMatch(id);
 }
 
-/** The match MVP #1 (same impact formula as the MVP rankings, so the two always agree). */
+/**
+ * Pre-fills the scorer's confirmation: the result card's Player of the Match (the winning team's
+ * highest match impact), or — with no winner (tie / no result) — the match MVP #1. Same impact
+ * formula as the MVP rankings, so they always agree. The scorer may still choose someone else.
+ */
 export async function playerOfMatchSuggestion(id) {
   const rt = await getRuntime(id);
   if (!rt.state || rt.state.status !== 'COMPLETED') return null;
-  const top = (await getMatchMvp(id, 1)).players[0];
+  const mvp = await getMatchMvp(id, 1);
+  const top = mvp.potm?.available ? mvp.potm : mvp.players[0];
   return top ? { playerId: top.playerId, name: top.name, score: top.impact.total, reasons: top.impact.reasons } : null;
 }
 

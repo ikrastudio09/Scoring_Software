@@ -26,7 +26,7 @@ function HistoryLine({ h }) {
   return (
     <p className="text-[11px] font-normal text-slate-500" title={[h.raw, ...h.flags.map((f) => `⚠ ${f.message}`)].filter(Boolean).join('\n')}>
       {h.keptManual ? 'History corrected by an admin — kept' : <>
-        Last season: {prev || '—'} <span className="text-slate-300">|</span> Before: {before || '—'}
+        Last season{h.previousYearLabel ? ` (${h.previousYearLabel})` : ''}: {prev || '—'} <span className="text-slate-300">|</span> {h.overallIncludesPreviousYear ? 'All seasons (incl. last)' : 'Before'}: {before || '—'}
       </>}
       {h.flags.length > 0 && <span className="ml-1 font-semibold text-amber-700">⚠ {h.flags.length}</span>}
     </p>
@@ -107,9 +107,11 @@ export default function Import() {
         <p>
           Load the players and teams exported from the auction / registration system. <b>playerID</b> and <b>teamID</b> are the only
           keys used to connect a player to a team inside this category — names are display only. After the import the scoring system
-          has its own copy and does not need the auction system during matches. Phone numbers are <b>never</b> imported; age is kept
-          for administrators only. Previous statistics (<i>ASD … | 2024 …</i> text, or <code>previousYearPerformance</code> /
-          <code>overallPreviousPerformance</code> fields) become two separate records: last season, and all seasons before it.
+          has its own copy and does not need the auction system during matches. Phone numbers and other private registration
+          details (date of birth, address, payment…) are <b>never</b> imported; age is kept for administrators only. Previous
+          performance is kept as two separate records that are never added together: last season (the{' '}
+          <code>previousPerformance</code> season list, or the <i>2024 …</i> part of the text) and the all-seasons total
+          (<code>allSeasonsData</code>, which already includes last season — or <i>ASD</i> in the text).
         </p>
         <div className="grid gap-3 sm:grid-cols-2">
           <FilePick label="Players file" hint="Player export: .json, .csv or .xlsx (an .xlsx with Players and Teams sheets can go here alone)" file={files.players} onFile={(f) => setFile('players', f)} />

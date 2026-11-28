@@ -23,6 +23,7 @@ import { dbState, pingDb } from '../db.js';
 import { metrics } from '../utils/metrics.js';
 import { logger } from '../utils/logger.js';
 import { ttlCache } from '../utils/ttlCache.js';
+import { KeyedMutex } from '../utils/async.js';
 import { applyAuctionImport, hashImport, planAuctionImport, validateAuctionImport } from '../services/auctionImport.js';
 import { invalidateRuntime as invalidateAllRuntimes } from '../services/runtime.js';
 import { invalidatePoints } from '../services/points.js';
@@ -184,11 +185,11 @@ adminRouter.post('/reconcile', requireAdmin, async (req, res) => {
 // ── auction / registration import: validate → preview → confirm (spec §10–§12) ──
 async function importReport(body) {
   const category = await resolveCategory(body.category);
-  const report = validateAuctionImport(body);
   // "Previous year" must really be the season before this one: a year label from another year
   // (an older export) would put last season's figures under the wrong season.
   const t = await getTournament();
   const expected = (t.startDate ? new Date(t.startDate) : new Date()).getFullYear() - 1;
+  const report = validateAuctionImport(body, { previousYear: expected });
   const wrongYear = (report.data?.players || []).filter((p) => /^\d{4}$/.test(p.history?.previousYear?.meta?.label || '') && Number(p.history.previousYear.meta.label) !== expected);
   if (wrongYear.length) {
     report.warnings.push({
@@ -216,6 +217,10 @@ async function importReport(body) {
           candidate: p.candidate, previousTeam: p.previousSeason?.team || null,
           history: p.history ? {
             previousYear: totalsOf(p.history.previousYear), overallPrevious: totalsOf(p.history.overallPrevious),
+            previousYearLabel: p.history.previousYear?.meta?.label || null,
+            // MPL allSeasonsData: a cumulative total that already contains the previous season.
+            overallIncludesPreviousYear: Boolean(p.history.overallPrevious?.meta?.includesPreviousYear),
+            format: p.history.format || null,
             raw: p.history.raw || null, flags: p.history.flags, keptManual: p.keepHistory,
           } : null,
         })),
@@ -227,7 +232,10 @@ adminRouter.post('/import/auction/preview', requireAdmin, validate(v.auctionImpo
   const { plan, ...report } = await importReport(req.body);
   res.json(report);
 });
-adminRouter.post('/import/auction/commit', requireAdmin, validate(v.auctionImportSchema), async (req, res) => {
+// One commit at a time: the plan is recomputed inside the lock, so a repeated or concurrent
+// confirm sees the first one's records and changes nothing (no duplicate teams or players).
+const importLock = new KeyedMutex();
+adminRouter.post('/import/auction/commit', requireAdmin, validate(v.auctionImportSchema), (req, res) => importLock.run('auction', async () => {
   const { plan, category, ...report } = await importReport(req.body);
   if (!report.ok) throw new AppError(422, ERROR_CODES.IMPORT_INVALID, 'The import has errors and was not applied.', report);
   if (req.body.hash && req.body.hash !== report.hash) {
@@ -239,7 +247,7 @@ adminRouter.post('/import/auction/commit', requireAdmin, validate(v.auctionImpor
   invalidateStats(category.id);
   await audit(req.user, 'import.auction', 'category', category.id, { hash: report.hash, category: category.key, ...result });
   res.json({ ok: true, hash: report.hash, category, result });
-});
+}));
 
 adminRouter.get('/metrics', requireAdmin, async (_req, res) => {
   res.json(metrics.snapshot({
