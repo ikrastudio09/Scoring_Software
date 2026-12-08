@@ -16,6 +16,7 @@ import Centre from './pages/Centre.jsx';
 import Qualification from './pages/Qualification.jsx';
 import { Teams, TeamPage } from './pages/Teams.jsx';
 import { Players, PlayerPage } from './pages/Players.jsx';
+import Sponsors from './pages/Sponsors.jsx';
 
 function NotFound() {
   return <div className="py-16 text-center"><p className="text-lg font-semibold">Page not found</p><Link to="/" className="mt-2 inline-block text-brand">Go home</Link></div>;
@@ -29,6 +30,8 @@ createRoot(document.getElementById('root')).render(
           {/* Tournament landing: the three categories and the one live match. */}
           <Route element={<Layout />}>
             <Route index element={<Landing />} />
+            {/* League-wide, not per category. */}
+            <Route path="sponsors" element={<Sponsors />} />
             {/* Links from before categories (shared links, installed apps) → remembered category. */}
             {['matches', 'matches/:id', 'points', 'stats', 'teams', 'teams/:id', 'players', 'players/:id'].map((p) => (
               <Route key={p} path={p} element={<LegacyRedirect />} />

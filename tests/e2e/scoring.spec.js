@@ -203,6 +203,13 @@ test.describe('viewer website', () => {
     await page.locator('a[href^="/mens/players/"]').first().click();
     await expect(page.getByRole('heading', { name: /batting/i }).or(page.getByText('No matches played this season yet.'))).toBeVisible();
 
+    // Sponsors: reached from the footer link on any page; organiser shown apart from sponsors.
+    await page.getByRole('link', { name: 'Sponsors & organisers' }).click();
+    await expect(page).toHaveURL(/\/sponsors$/);
+    await expect(page.getByRole('heading', { name: 'Organised by' })).toBeVisible();
+    await expect(page.getByText('Maheshwari Yuva Sanghatan')).toBeVisible();
+    await expect(page.getByText('Title Sponsor', { exact: true })).toBeVisible();
+
     // no horizontal page overflow on a phone
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
     expect(overflow).toBe(false);

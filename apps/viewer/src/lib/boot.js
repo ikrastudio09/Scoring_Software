@@ -2,7 +2,7 @@
 // seen, and until the app has what it needs to draw itself (tournament info, from cache or the
 // network) — but never longer than MAX_MS, so a slow or offline network can't trap the user on it.
 // Time is measured from page load (performance.now), so no inline script is needed (strict CSP).
-const MIN_MS = 2000;
+const MIN_MS = 4000; // the loader is always shown for at least 4 s (owner, 2026-12-08)
 const MAX_MS = 10000;
 let done = false;
 

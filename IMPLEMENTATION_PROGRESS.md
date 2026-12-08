@@ -637,6 +637,22 @@ answered a late request after its bundle was deleted).
 auto-calculated player (currently a pre-filled suggestion they can change); whether the 4 four-digit
 shirt numbers are real.
 
+## Sponsor loader and Sponsors page ✅ (2026-12-08)
+
+- **One config**: `packages/shared/src/sponsors.js` (`SPONSORS`, `ORGANISERS`, `SPONSOR_DESIGNATIONS`).
+  Adding a partner = one entry there (+ its official logo file in `apps/viewer/public/brand/partners/`).
+- **Loader** (static `index.html`, filled at build time by `apps/viewer/vite.config.js`): title sponsor
+  + organiser side by side in equal boxes → "Presents" → the official MPL logo (focal point) → name,
+  season, progress bar, studio credit. Short fade/scale-in, all within the minimum display time (raised to 4 s on 2026-12-08);
+  duration and boot logic (`src/lib/boot.js`) unchanged. Landscape phones get a compact variant.
+- **No logos supplied yet**: no sponsor/organiser logo exists in the repo, so both show a neutral
+  dashed placeholder with text ("To be announced", "Maheshwari Yuva Sanghatan") — no stand-in
+  artwork. A configured logo whose file is missing falls back to the placeholder (build warning).
+- **Sponsors page** `/sponsors` (league-wide): organiser card set apart (accent border), sponsors in
+  a compact grid ordered by designation, logos in fixed boxes with aspect ratio preserved. Linked
+  from the desktop header and a footer pill on every page; the mobile tab bar is unchanged.
+- E2E: the public-pages test now opens Sponsors from the footer.
+
 ## Phase checklist
 
 - [x] Phase 1 — Audit and architecture

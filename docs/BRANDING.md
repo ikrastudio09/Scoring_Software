@@ -37,7 +37,7 @@ A logo URL set in **Admin → Settings → Logo URL** overrides the bundled head
 `apps/viewer/index.html` (`#boot`) + `apps/viewer/src/lib/boot.js`. Dark background
 (`BRAND.launchBackground`, the same as the Android splash), the logo with a short fade-in and a
 soft glow, the name and season, a thin progress bar, and the studio credit. It shows on launch
-only (web, PWA and Android — after the native splash), for at least 2 s and until the tournament
+only (web, PWA and Android — after the native splash), for at least 4 s and until the tournament
 information is available, at most 10 s; never on in-app navigation. Respects reduced motion. No
 inline script (the server's Content-Security-Policy forbids it).
 
@@ -48,3 +48,17 @@ the LED idle screen. The studio logo has not been supplied yet: when it is, put 
 `branding/`, add it to `generate.py`, set `BRAND.studio.logo`, and show it next to the credit in
 those four places (each is a single line: `index.html` `#boot`, viewer `Layout.jsx` footer,
 admin `Login.jsx`, LED `main.jsx` idle screen).
+
+## Sponsor and organiser logos
+
+Put the **official** logo files supplied by each partner in `apps/viewer/public/brand/partners/` (never recreated, AI-generated or
+downloaded copies), then point to them in `packages/shared/src/sponsors.js` and rebuild the viewer.
+
+| Partner | Expected file | Config entry |
+|---|---|---|
+| Title Sponsor (to be announced) | `title-sponsor.webp` (or .png / .svg) | `SPONSORS` → `id: 'title-sponsor'` |
+| Maheshwari Yuva Sanghatan (organiser) | `maheshwari-yuva-sanghatan.webp` (or .png / .svg) | `ORGANISERS` → `id: 'maheshwari-yuva-sanghatan'` |
+
+Transparent background preferred; about 600 px wide is plenty. Logos are shown with their aspect
+ratio preserved inside a fixed box, so any shape works. Until a file is set, the loader and the
+Sponsors page show a neutral placeholder with the partner's designation and name.

@@ -91,6 +91,7 @@ export default function Layout() {
                 </NavLink>
               ))}
               <NavLink to={to('/players')} className={({ isActive }) => `rounded-lg px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-white/20' : 'hover:bg-white/10'}`}>Players</NavLink>
+              <NavLink to="/sponsors" className={({ isActive }) => `rounded-lg px-3 py-1.5 text-sm font-medium ${isActive ? 'bg-white/20' : 'hover:bg-white/10'}`}>Sponsors</NavLink>
             </nav>
           )}
           <span className={ctx ? 'ml-auto md:ml-2' : 'ml-auto'}><LivePill /></span>
@@ -103,7 +104,11 @@ export default function Layout() {
         <ErrorBoundary key={pathname}><Outlet /></ErrorBoundary>
       </main>
       <footer className="mx-auto max-w-5xl px-4 pb-4 pt-2 text-center text-[11px] text-slate-400">
-        {BRAND.name} · Season {BRAND.season} · App {studioCredit()}
+        <Link to="/sponsors" className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 hover:border-brand hover:text-brand">
+          <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 15l-3.5 2 1-4-3-2.7 4-.3L12 6l1.5 4 4 .3-3 2.7 1 4z" /></svg>
+          Sponsors &amp; organisers
+        </Link>
+        <p>{BRAND.name} · Season {BRAND.season} · App {studioCredit()}</p>
       </footer>
 
       {ctx && (
