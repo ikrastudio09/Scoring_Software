@@ -43,10 +43,8 @@ export default function Points() {
                     <td className="py-2.5 pl-4 text-slate-500 tnum">{row.position}</td>
                     <td>
                       <CatLink to={`/teams/${row.team.id}`} className="flex items-center gap-2 font-medium hover:text-brand">
-                        <span className="hidden sm:inline-flex"><TeamLogo team={row.team} size="h-7 w-7 text-[9px]" /></span>
-                        <span className="h-2.5 w-2.5 shrink-0 rounded-full sm:hidden" style={{ background: row.team.color }} />
-                        <span className="hidden sm:inline">{row.team.name}</span>
-                        <span className="sm:hidden">{row.team.shortName}</span>
+                        <span className="sm:inline-flex"><TeamLogo team={row.team} size="h-7 w-7 text-[9px]" /></span>
+                        <span className="sm:inline">{row.team.name}</span>
                       </CatLink>
                     </td>
                     {[row.played, row.won, row.lost, row.tied, row.noResult].map((v, i) => <td key={i} className={`text-center tnum ${i > 2 ? 'hidden sm:table-cell' : ''}`}>{v}</td>)}

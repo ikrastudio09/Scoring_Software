@@ -1,4 +1,4 @@
-package com.cricketscoring.tournament;
+package maheshwaripremierleague.ikrastudio.in;
 
 import com.getcapacitor.BridgeActivity;
 
