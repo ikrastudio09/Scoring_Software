@@ -165,7 +165,7 @@ export function PlayerPage() {
         <div className="flex items-center gap-4 p-5">
           <Avatar name={p.name} photoUrl={p.photoUrl} color={p.team.color} size="h-20 w-20 text-xl" />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-2xl font-black tracking-tight">{p.name}</h1>
+            <h1 className="text-xl sm:text-2xl font-black tracking-tight">{p.name}</h1>
             <p className="text-sm text-white/70"><CatLink to={`/teams/${p.team.id}`} className="hover:text-white">{p.team.name}</CatLink> · {typeOf(p)}</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {(p.playingStyle?.length ? p.playingStyle : [`${p.battingStyle === 'left' ? 'Left' : 'Right'}-hand bat`, p.bowlingStyle].filter(Boolean)).map((s) => (

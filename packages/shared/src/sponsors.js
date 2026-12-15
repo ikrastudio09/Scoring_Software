@@ -29,7 +29,8 @@ export const SPONSOR_DESIGNATIONS = Object.freeze([
  * onLoader     shown on the launch loader ("… presents")
  */
 export const SPONSORS = Object.freeze([
-  { id: 'title-sponsor', name: null, designation: 'Title Sponsor', logo: null, url: null, onLoader: true },
+  { id: 'title-sponsor', name: 'Novatech Super Speciality Hospital', designation: 'Title Sponsor', logo: 'brand/partners/Chopde.jpeg', url: null, onLoader: true },
+  { id: 'supporting-sponsor', name: 'iKRA Studio', designation: 'Supporting Sponsor', logo: 'brand/partners/iKRA.jpeg', url: null},
 ]);
 
 /** Organisers: shown apart from commercial sponsors. */

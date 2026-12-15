@@ -127,7 +127,7 @@ export function Ball({ label }) {
   return <span className={`inline-flex h-8 min-w-8 items-center justify-center rounded-full px-1.5 text-xs font-bold tnum ${BALL(label)}`}>{label === '0' ? '•' : label}</span>;
 }
 
-export const fmtDateTime = (d) => (d ? new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(d)) : 'Date TBC');
+export const fmtDateTime = (d) => (d ? `${new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }).format(new Date(d))} IST` : 'Date TBC');
 export const toLocalInput = (d) => {
   if (!d) return '';
   const x = new Date(d);
