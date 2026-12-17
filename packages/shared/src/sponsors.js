@@ -30,7 +30,13 @@ export const SPONSOR_DESIGNATIONS = Object.freeze([
  */
 export const SPONSORS = Object.freeze([
   { id: 'title-sponsor', name: 'Novatech Super Speciality Hospital', designation: 'Title Sponsor', logo: 'brand/partners/Chopde.jpeg', url: null, onLoader: true },
+  { id: 'co-sponsor', name: 'Zanvar Group', designation: 'Co-Sponsor', logo: 'brand/partners/zanvar.jpeg', url: null},
+  { id: 'co-sponsor', name: 'Yashpoly', designation: 'Co-Sponsor', logo: 'brand/partners/yashpoly.jpeg', url: null},
+  { id: 'co-sponsor', name: 'AAVP Group', designation: 'Co-Sponsor', logo: 'brand/partners/aavp.jpeg', url: null},
+  { id: 'co-sponsor', name: 'SONA', designation: 'Co-Sponsor', logo: 'brand/partners/sona.jpeg', url: null},
+  { id: 'co-sponsor', name: 'Bank of Baroda', designation: 'Co-Sponsor', logo: 'brand/partners/bob.jpeg', url: null},
   { id: 'supporting-sponsor', name: 'iKRA Studio', designation: 'Supporting Sponsor', logo: 'brand/partners/iKRA.jpeg', url: null},
+  { id: 'supporting-sponsor', name: 'Majlekar Cold Storage', designation: 'Supporting Sponsor', logo: 'brand/partners/Majalekar.jpg', url: null},
 ]);
 
 /** Organisers: shown apart from commercial sponsors. */
