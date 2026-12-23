@@ -67,11 +67,12 @@ export function createApp() {
   return app;
 }
 
-/** Serve the built apps: viewer at /, admin at /admin, LED at /led (each an SPA). */
+/** Serve the built apps: viewer at /, admin at /admin, LED at /led, YouTube graphic at /youtube-score (each an SPA). */
 function mountStaticApps(app) {
   const apps = [
     { mount: '/admin', dir: path.join(root, 'apps/admin/dist') },
     { mount: '/led', dir: path.join(root, 'apps/led/dist') },
+    { mount: '/youtube-score', dir: path.join(root, 'apps/youtube-score/dist') },
     { mount: '/', dir: path.join(root, 'apps/viewer/dist') },
   ];
   for (const { mount, dir } of apps) {
