@@ -237,3 +237,16 @@ export const auctionImportSchema = z.strictObject({
   teams: z.array(z.record(z.string(), z.unknown())).max(5000),
   hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
+
+// ── tournament awards (admin; recipients are chosen by the administrator) ──
+const awardRecipient = objectId.nullable().optional();
+export const awardsDraftSchema = z.strictObject({
+  selections: z.strictObject({
+    winner: awardRecipient,
+    runnerUp: awardRecipient,
+    manOfTheSeries: awardRecipient,
+    bestBatsman: awardRecipient,
+    bestBowler: awardRecipient,
+    risingStar: awardRecipient,
+  }),
+});

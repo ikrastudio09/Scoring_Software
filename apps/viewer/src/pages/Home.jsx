@@ -1,11 +1,12 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
-import { formatNrr } from '@cricket/shared';
-import { useApi, useLiveMatch } from '@cricket/client';
+import { AWARDS_EVENT, formatNrr } from '@cricket/shared';
+import { useApi, useConnectionStatus, useLiveMatch } from '@cricket/client';
 import { api, live } from '../lib/runtime.js';
 import MatchCard from '../components/MatchCard.jsx';
 import { useCategory } from '../lib/category.jsx';
 import { LiveHero } from '../components/LivePanel.jsx';
+import ChampionsShowcase from '../components/ChampionsShowcase.jsx';
 import { Card, Empty, ErrorState, SectionTitle, Spinner, TeamDot, TeamLogo } from '../components/ui.jsx';
 
 const IN_PLAY = ['LIVE', 'INNINGS_BREAK', 'SECOND_INNINGS'];
@@ -93,13 +94,29 @@ export default function Home() {
   const { data, error, loading, reload } = useApi(api, scoped('/home'));
   const table = useApi(api, scoped('/points-table'));
   const stats = useApi(api, scoped('/stats/leaderboards'));
+  // Published champions & awards of THIS category only (drafts are never served publicly).
+  const awards = useApi(api, scoped('/awards'));
   // Refresh the lists when a match starts, finishes or changes status (in this category).
   useEffect(() => live.onTournament((e) => {
     const mine = !e.category || e.category === key;
     if (e.type === 'MATCH_STATUS_CHANGED') reload();
     if (e.type === 'POINTS_TABLE_UPDATED' && mine) table.reload();
     if (e.type === 'STATISTICS_UPDATED' && mine) stats.reload();
-  }), [reload, table.reload, stats.reload, key]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (e.type === AWARDS_EVENT && e.category === key) awards.reload();
+  }), [reload, table.reload, stats.reload, awards.reload, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A publication may have been missed while offline: re-check the awards after a reconnect.
+  const status = useConnectionStatus(live);
+  const link = useRef({ connected: false, lost: false });
+  useEffect(() => {
+    const l = link.current;
+    if (status === 'connected') {
+      if (l.lost) awards.reload(); // back after a drop (not the first connection)
+      l.connected = true;
+      l.lost = false;
+    } else if (l.connected) {
+      l.lost = true;
+    }
+  }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading && !data) return <Spinner />;
   if (error && !data) return <ErrorState error={error} onRetry={reload} />;
@@ -107,9 +124,11 @@ export default function Home() {
   const inPlay = data.live.filter((m) => IN_PLAY.includes(m.status));
   const ready = data.live.filter((m) => !IN_PLAY.includes(m.status));
   const lb = stats.data;
+  const showcase = awards.data?.published && awards.data.category?.key === key ? awards.data : null;
 
   return (
     <div>
+      {showcase && <ChampionsShowcase data={showcase} />}
       <div className="mb-5 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-widest text-slate-500">{t.season ? `Season ${t.season}` : 'Tournament'} · {data.category?.name || category?.name}</p>

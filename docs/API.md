@@ -103,6 +103,7 @@ NOTHING_TO_UNDO STALE_STATE ANOTHER_MATCH_ACTIVE` (another match is live in any 
 | POST | `/qualification/what-if` | `{category, results: [{matchId, outcome: A\|B\|T\|N, bonus?, score?: {battedFirst: teamA\|teamB, teamA: {runs, wickets, overs}, teamB: {…}}}]}` — open league fixtures only. Returns the same shape with `hypothetical: true`, `simulated`, `nrrExcludes` (simulated wins/ties without a score: they cannot move NRR). Computed in memory, **never stored**. Scores are checked for consistency (winner scores more, overs within the limit, a chase ends at the target, a defeated chaser is all out or used its overs). Rate limited (`RATE_LIMIT_WHATIF_PER_MIN`, default 30) |
 | GET | `/history?category=` | earlier seasons of the category from imported records: `seasons[{season, champion, runnerUp, topRunScorer, topWicketTaker, mvp, highestTotal}]`, `allTime {mostRuns, mostWickets, mostMatches, mostCatches, mostTitles}`, `available` (60 s cache, cleared by imports) |
 | GET | `/points-table?category=` | groups → rows `{position, team, played, won, lost, tied, noResult, points, nrr, form}`, `qualificationSlots` |
+| GET | `/awards?category=` | champions & awards of the category: `{published:false}` until published, then `{published:true, publishedAt, season, awards:[{key, type, title, team?, player?, stats?}]}` in display order. Only the **published** snapshot — never the draft |
 | GET | `/stats/leaderboards?category=` | `orangeCap` / `purpleCap` `{holders:[playerId], rows}` (rows: runs/wickets, matches, innings/overs, average, strike rate, 4s/6s or economy/best), most runs/wickets, highest scores, best bowling, SR, economy, average, 4s, 6s, catches, `mostDismissals` (catches + run outs + stumpings), dots, POTM. Every row has `rank` and `tied`: players level on the ranked value share the rank (1, 1, 3); lists show the top 10 plus anyone tied with 10th. `qualify` = the category's thresholds incl. `capMinMatches` |
 
 ## Operations (admin)
@@ -131,3 +132,14 @@ NOTHING_TO_UNDO STALE_STATE ANOTHER_MATCH_ACTIVE` (another match is live in any 
 `PUT /tournament` also accepts `points.tiebreakers` (order of `nrr`, `wins`, `headToHead`) and
 `impactWeights` (partial MVP weights, `null` = defaults). Public player objects carry `playerID`,
 `playerType`, `playingStyle` and `auction {soldPoints, playerPool, status}` — never a phone number.
+
+## Awards & champions (admin)
+Per category (`?category=mens|ladies|kids`). Award list per category comes from `packages/shared/src/awards.js` (Rising Star: Men's only). Recipients are always chosen by the administrator; statistics are returned only as a decision aid.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/awards?category=` | `definitions`, `draft`, `published`, `status` (`draft`/`published`), `selectionStatus`, `missing`, `hasUnpublishedChanges`, `completion {hasFinal, concluded, finals[]}`, created/updated/published by + times |
+| GET | `/admin/awards/candidates?category=` | the category's teams and players (photo, team, this season's runs / SR / wickets / economy / POTM / impact) |
+| PUT | `/admin/awards?category=` | `{selections:{winner?, runnerUp?, manOfTheSeries?, bestBatsman?, bestBowler?, risingStar?}}` — saves the **draft** (may be incomplete; never changes the public showcase). 400: same team twice, recipient from another category, award not available in the category |
+| POST | `/admin/awards/publish?category=` | publishes the saved draft. 409 `AWARDS_INCOMPLETE` (missing awards) · 409 `TOURNAMENT_NOT_CONCLUDED` (the category's final(s) not completed/abandoned with the result confirmed). Emits tournament event `AWARDS_UPDATED {category, published:true}` |
+| POST | `/admin/awards/unpublish?category=` | removes the showcase, keeps the draft. 409 `AWARDS_NOT_PUBLISHED`. Emits `AWARDS_UPDATED {category, published:false}` |

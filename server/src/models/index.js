@@ -12,3 +12,4 @@ export { ActiveLock } from './ActiveLock.js';
 export { PlayerIdentity } from './PlayerIdentity.js';
 export { TeamIdentity } from './TeamIdentity.js';
 export { HistoricalPlayerSeason, HistoricalTeamSeason, HistoricalImport } from './Historical.js';
+export { CategoryAwards } from './CategoryAwards.js';

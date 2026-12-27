@@ -11,6 +11,7 @@ import matchesRouter from './routes/matches.js';
 import catalogRouter from './routes/catalog.js';
 import peopleRouter from './routes/people.js';
 import { adminRouter, authRouter, healthRouter, publicRouter } from './routes/misc.js';
+import { awardsAdminRouter, awardsPublicRouter } from './routes/awards.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -55,9 +56,11 @@ export function createApp() {
   api.use('/auth', authRouter);
   api.use('/admin', adminRouter);
   api.use('/admin', peopleRouter);
+  api.use('/admin', awardsAdminRouter);
   api.use('/matches', matchesRouter);
   api.use(catalogRouter);
   api.use(publicRouter);
+  api.use(awardsPublicRouter);
   api.use(notFoundHandler);
   app.use('/api', api);
 

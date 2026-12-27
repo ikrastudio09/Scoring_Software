@@ -17,6 +17,7 @@ import { TournamentSettings, Users, Tools } from './pages/Settings.jsx';
 import Import from './pages/Import.jsx';
 import People from './pages/People.jsx';
 import History from './pages/History.jsx';
+import Awards from './pages/Awards.jsx';
 
 function Shell() {
   const { user, logout, isAdmin } = useAuth();
@@ -37,6 +38,7 @@ function Shell() {
           {isAdmin && <NavLink to="/people" className={link}>Players</NavLink>}
           {isAdmin && <NavLink to="/import" className={link}>Import</NavLink>}
           {isAdmin && <NavLink to="/history" className={link}>History</NavLink>}
+          {isAdmin && <NavLink to="/awards" className={link}>Awards</NavLink>}
           {isAdmin && <NavLink to="/settings" className={link}>Settings</NavLink>}
           {isAdmin && <NavLink to="/users" className={link}>Users</NavLink>}
           {isAdmin && <NavLink to="/system" className={link}>System</NavLink>}
@@ -69,6 +71,7 @@ createRoot(document.getElementById('root')).render(
               <Route path="import" element={<Import />} />
               <Route path="people" element={<People />} />
               <Route path="history" element={<History />} />
+              <Route path="awards" element={<Awards />} />
               <Route path="users" element={<Users />} />
               <Route path="system" element={<Tools />} />
               <Route path="matches/:id/setup" element={<MatchSetup />} />
